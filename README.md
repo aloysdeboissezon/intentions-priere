@@ -15,6 +15,8 @@ Application web (sans compte, en français) pour confier une intention de prièr
 - Un projet Supabase gratuit se met en pause après 7 jours sans activité : prévoir un réveil automatique avant le pèlerinage.
 
 ## Version
+v47 (décembre 2026) : rappel à 7 h, 13 h ou 20 h (heure de Paris), espaces administrateurs et chapelains séparés avec croix de sortie, pile de cartes, saints de l'Ordre le jour de leur fête (voir supabase/v47-heure-rappel.sql).
+
 v42 (novembre 2026) : textes d'accueil et de la case Grotte ; 500 intentions affichées au plus (les plus anciennes disparaissent) ; les moins priées passent en premier ; fichier Word pour la Grotte avec rappel à 200 ; rappel quotidien par notification (voir supabase/).
 
 ## Rappels quotidiens et fichier Word (Supabase)
