@@ -58,15 +58,16 @@
     },
     async add(d) { await appel("intentions", { method: "POST", headers: Object.assign({ Prefer: "return=minimal" }, H), body: JSON.stringify(d) }); rafraichir(); },
     async incr(id, champ) { await rpc(champ === "prieres" ? "prier" : "signaler", { p_id: id, p_appareil: appareil() }); },
-    async abonner(sub) { const j = sub.toJSON(); await rpc("abonner_rappel", { p_endpoint: j.endpoint, p_p256dh: (j.keys || {}).p256dh || null, p_auth: (j.keys || {}).auth || null }); },
+    async abonner(sub, heure) { const j = sub.toJSON(); await rpc("abonner_rappel", { p_endpoint: j.endpoint, p_p256dh: (j.keys || {}).p256dh || null, p_auth: (j.keys || {}).auth || null, p_heure: heure || 7 }); },
     async desabonner(endpoint) { await rpc("desabonner_rappel", { p_endpoint: endpoint }); },
     async marquerEnvoyees(ids) { await rpc("admin_marquer_envoyees", { p_code: lireCode(), p_ids: ids }); rafraichir(); },
     async marquerDeposees(ids) { await rpc("admin_marquer_deposees", { p_code: lireCode(), p_ids: ids }); rafraichir(); },
     async supprimer(id) { await rpc("admin_supprimer", { p_code: lireCode(), p_id: id }); rafraichir(); },
     async valider(id) { await rpc("admin_valider", { p_code: lireCode(), p_id: id }); rafraichir(); },
     stats() { return rpc("admin_stats", { p_code: lireCode() }); },
-    async login(code) {
+    async login(code, attendu) {
       const role = await rpc("admin_role", { p_code: code });
+      if (attendu && role !== attendu) { const e = new Error("mauvais espace"); e.status = 403; throw e; }
       try { sessionStorage.setItem("code-benevole", code); sessionStorage.setItem("role-benevole", role); } catch (e) {}
       authCb && authCb({ email: "benevole", role });
     },
@@ -255,8 +256,9 @@ nav.tabs button[aria-selected="true"]{background:transparent!important;color:#ff
 #v-prier{min-height:100%}
 .deck{position:relative;flex:1;min-height:16rem;perspective:1000px}
 .card{position:absolute;inset:0;background:var(--surface);border:1px solid var(--line);border-radius:1rem;box-shadow:var(--shadow);padding:1.4rem 1.3rem 1.1rem;display:flex;flex-direction:column;gap:.9rem;touch-action:pan-y;user-select:none;-webkit-user-select:none;will-change:transform;transform-origin:50% 100%}
-.card.l1{transform:translateY(.55rem) scale(.95);pointer-events:none}
-.card.l2{transform:translateY(1.6rem) scale(.9);pointer-events:none}
+.deck .card{left:.9rem;right:.9rem}
+.card.l1{transform:translate(.8rem,.35rem) rotate(3.2deg);pointer-events:none;box-shadow:0 6px 16px -8px rgba(0,0,0,.28)}
+.card.l2{transform:translate(-.8rem,.55rem) rotate(-3.2deg);pointer-events:none;box-shadow:0 6px 16px -8px rgba(0,0,0,.28)}
 .card.l1 *,.card.l2 *{visibility:hidden}
 .card.anim{transition:transform .34s cubic-bezier(.2,.8,.2,1),opacity .34s ease}
 .card.l1.anim,.card.l2.anim{transition:transform .3s ease}
@@ -335,6 +337,9 @@ input[type="text"],input[type="password"]{width:100%;border:2px solid var(--ink)
 .quote{font-family:var(--f-title);font-size:1.2rem;border-left:4px solid var(--red);padding:.2rem 0 .2rem .9rem;margin:0;text-align:left;align-self:stretch;overflow-wrap:anywhere}
 
 /* Bénévoles */
+.heures{display:grid;grid-template-columns:repeat(3,1fr);gap:.6rem}.heure{min-height:3.4rem;border:2px solid var(--line);background:var(--bg);color:var(--ink);border-radius:.7rem;font-weight:700;font-size:1.25rem}.heure[aria-pressed="true"]{background:var(--red);border-color:var(--red);color:#fff}
+.benhead{display:flex;align-items:center;justify-content:space-between;gap:.8rem}.benhead h2{margin:0}
+nav.tabs.cache{display:none!important}
 .back{background:none;border:0;padding:.5rem 0;font-weight:700;color:var(--blue);text-align:left;font-size:1rem;align-self:flex-start}
 .steps{margin:0;padding-left:1.4rem;color:var(--muted);display:flex;flex-direction:column;gap:.25rem}
 .listhead{display:flex;justify-content:space-between;align-items:center;gap:.6rem;flex-wrap:wrap}
@@ -632,10 +637,10 @@ main:has(#v-prier:not([hidden])){padding-bottom:.4rem!important}
 
     <!-- BENEVOLES -->
     <section class="view" id="v-benevoles" aria-labelledby="h-ben" hidden>
-      <button class="back" type="button" id="backBtn">← Retour</button>
-      <h2 id="h-ben">Espace administrateurs</h2>
+      <div class="benhead"><h2 id="h-ben">Espace administrateurs</h2>
+        <button class="sortir" id="benSortir" type="button" aria-label="Quitter cet espace" title="Quitter"><svg class="ic" aria-hidden="true"><use href="#i-exit"/></svg></button></div>
       <div id="benLogin" class="view" style="gap:.8rem">
-        <p class="lead">Réservé aux administrateurs de l'Hospitalité. Entrez le code qui vous a été remis.</p>
+        <p class="lead" id="benLead">Réservé aux administrateurs de l'Hospitalité. Entrez le code qui vous a été remis.</p>
         <input type="password" id="codeInput" placeholder="Code d'accès" autocomplete="current-password" aria-label="Code d'accès administrateur">
         <button class="big blue" id="loginBtn" type="button">Entrer</button>
         <p id="benMsg" role="alert" style="font-weight:700;color:var(--red)"></p>
@@ -652,7 +657,6 @@ main:has(#v-prier:not([hidden])){padding-bottom:.4rem!important}
           <button class="linkbtn" id="wordRaz" type="button" disabled>J'ai envoyé le fichier : remettre le compteur à zéro</button>
         </div>
         <p class="lead">Les intentions « Déposer à Lourdes » s'ajoutent d'elles-mêmes au fichier Word. À 200, un rappel s'affiche ici : envoyez le fichier à la personne qui l'imprimera à Lourdes, puis remettez le compteur à zéro.</p>
-        <p class="lead" style="margin-top:.2rem">Vous préférez des cartes à découper ? Cochez des intentions et téléchargez le PDF : six par page A4.</p>
         <div class="listhead"><span><b id="lCount">0</b> pour la Grotte</span><button class="linkbtn" id="selAll" type="button">Tout cocher</button></div>
         <div class="list" id="lList"></div>
         <button class="big blue" id="pdfBtn" type="button" disabled>Cochez des intentions</button>
@@ -680,6 +684,7 @@ main:has(#v-prier:not([hidden])){padding-bottom:.4rem!important}
       <button type="button" role="menuitem" data-m="confid">Confidentialité</button>
       <button type="button" role="menuitem" data-m="rappels">Rappels de prière</button>
       <button type="button" role="menuitem" data-m="admin">Espace administrateurs</button>
+      <button type="button" role="menuitem" data-m="aumonier">Espace chapelains</button>
     </div>
     <button class="iconbtn homesize js-size" type="button" aria-pressed="false" aria-label="Agrandir le texte">A+</button>
   </div>
@@ -773,7 +778,7 @@ main:has(#v-prier:not([hidden])){padding-bottom:.4rem!important}
   // + plus de 200 intentions d'exemple dans exemples.js (mêmes règles : ignorées si DEMO = false)
   (window.DEMO_EXTRA || []).forEach((x, k) => DEMO_LISTE.push({ id: "demo-x" + k, texte: x[0], auteur: x[1], lourdes: false, creeLe: Date.now() - x[2] * 6e4, prieres: x[3], signalements: 0, masque: false, demo: true }));
   const visibles = () => S.items.filter((i) => !i.masque).concat(DEMO ? DEMO_LISTE : []);
-  const par = (id) => (id === saintDuJour().id ? saintDuJour() : visibles().find((i) => i.id === id));
+  const par = (id) => { const sj = saintDuJour(); return sj && id === sj.id ? sj : visibles().find((i) => i.id === id); };
   const compte = (id) => (par(id) || {}).prieres || 0;
   const signale = (id) => (par(id) || {}).signalements || 0;
   const personnes = (n) => n === 0 ? "Soyez la première personne à prier" : n === 1 ? "1 personne a prié" : n + " personnes ont prié";
@@ -797,11 +802,11 @@ main:has(#v-prier:not([hidden])){padding-bottom:.4rem!important}
     ["prier", "ecrire", "merci", "benevoles"].forEach((k) => { $("v-" + k).hidden = k !== v; });
     const tab = v === "prier" ? "prier" : "ecrire";
     document.querySelectorAll("nav.tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.v === tab))); document.querySelector("nav.tabs").dataset.sel = tab;
+    document.querySelector("nav.tabs").classList.toggle("cache", v === "benevoles");
     $("main").scrollTop = 0;
     if (v === "benevoles") renderBenevoles();
   }
   document.querySelectorAll("nav.tabs button").forEach((b) => b.addEventListener("click", () => (b.dataset.v === "prier" ? ouvrirPrier() : show(b.dataset.v))));
-    $("backBtn").onclick = () => show("ecrire");
   $("merciPrier").onclick = () => ouvrirPrier();
   $("merciEcrire").onclick = () => { show("ecrire"); $("texte").focus(); };
 
@@ -822,7 +827,7 @@ main:has(#v-prier:not([hidden])){padding-bottom:.4rem!important}
   $("homePrier").onclick = () => ouvrirChoix();
   $("homeEcrire").onclick = () => { entrer("ecrire"); };
   // La croix de Malte ramène à l'accueil ; depuis l'espace administrateurs / chapelains, elle déconnecte aussi.
-  $("homeBtn").onclick = () => { if (vue === "benevoles" && S.admin) FB().logout(); accueil(); };
+  $("homeBtn").onclick = () => { if (vue === "benevoles") quitterEspace(); else accueil(); };
   (function ouverture() {
     const h = (location.hash || "").slice(1);
     if (h === "prier" || h === "ecrire") { $("splash").remove(); show(h); return; }
@@ -880,20 +885,30 @@ main:has(#v-prier:not([hidden])){padding-bottom:.4rem!important}
   }
 
   // Rappels quotidiens : notification « push » web. Le navigateur s'abonne, la base garde l'adresse d'envoi (aucun nom, aucune donnée personnelle),
-  // et un envoi automatique part chaque matin (voir supabase/rappels). Sur iPhone : ajouter d'abord le site à l'écran d'accueil.
+  // et un envoi automatique part chaque jour à l'heure choisie (7 h, 13 h ou 20 h) (voir supabase/rappels). Sur iPhone : ajouter d'abord le site à l'écran d'accueil.
   const VAPID = "BF5flMnpc7Mm9a3e3z-CkXUTTPzO8PgP1IddLzY0oYtSoeRIX6CsjJoyXZCJXOuTgrOCzfOiTS1B2AjFjWPI8Jw";
   const cleBinaire = (b64) => { const p = "=".repeat((4 - b64.length % 4) % 4), r = atob((b64 + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(r, (c) => c.charCodeAt(0)); };
   async function rappels() {
     const zone = el("div", "view"); zone.style.gap = ".9rem";
     const etat = el("p"), bouton = el("button", "big primary"); bouton.type = "button";
+    // Choix de l'heure du rappel (heure de Paris) : 7 h, 13 h ou 20 h.
+    let heure = [7, 13, 20].includes(lire("rappelHeure", 7)) ? lire("rappelHeure", 7) : 7;
+    const choixH = el("div", "heures"); choixH.setAttribute("role", "group"); choixH.setAttribute("aria-label", "Heure du rappel");
+    const boutonsH = [7, 13, 20].map((h) => { const b = el("button", "heure"); b.type = "button"; b.textContent = h + " h"; b.dataset.h = h;
+      b.onclick = async () => { heure = h; ecrire("rappelHeure", h); majH();
+        const sub = await pris(); if (sub) { try { await FB().abonner(sub, h); toast("Rappel déplacé à " + h + " h"); maj(); } catch (e) { toast("Le changement n'a pas pu être enregistré"); } } };
+      choixH.append(b); return b; });
+    const majH = () => boutonsH.forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.h) === heure)));
+    majH();
+    const quand = el("p", "lead"); quand.textContent = "À quelle heure souhaitez-vous être invité à prier ?"; quand.style.margin = "0";
     const pris = async () => { try { const r = await navigator.serviceWorker.ready; return await r.pushManager.getSubscription(); } catch (e) { return null; } };
     const maj = async () => {
       const ok = "Notification" in window && "PushManager" in window && "serviceWorker" in navigator;
-      if (!ok) { etat.textContent = "Ce navigateur ne gère pas les rappels. Sur iPhone, ajoutez d'abord l'application à l'écran d'accueil (Partager > Sur l'écran d'accueil), puis rouvrez-la depuis l'icône."; bouton.hidden = true; return; }
-      if (Notification.permission === "denied") { etat.textContent = "Les notifications sont bloquées pour ce site. Autorisez-les dans les réglages du navigateur."; bouton.hidden = true; return; }
+      if (!ok) { etat.textContent = "Ce navigateur ne gère pas les rappels. Sur iPhone, ajoutez d'abord l'application à l'écran d'accueil (Partager > Sur l'écran d'accueil), puis rouvrez-la depuis l'icône."; bouton.hidden = true; quand.hidden = choixH.hidden = true; return; }
+      if (Notification.permission === "denied") { etat.textContent = "Les notifications sont bloquées pour ce site. Autorisez-les dans les réglages du navigateur."; bouton.hidden = true; quand.hidden = choixH.hidden = true; return; }
       const sub = await pris();
-      bouton.hidden = false; bouton.textContent = sub ? "Désactiver le rappel" : "Activer le rappel quotidien";
-      etat.innerHTML = (sub ? "<b>Rappel activé.</b> " : "") + "Chaque matin, une notification discrète vous invite à prier pour les intentions des autres. Rien d'autre n'est envoyé.";
+      bouton.hidden = false; bouton.textContent = sub ? "Désactiver le rappel" : "Activer le rappel quotidien"; quand.hidden = choixH.hidden = false;
+      etat.innerHTML = (sub ? "<b>Rappel activé à " + heure + " h.</b> " : "") + "Chaque jour, à l'heure de votre choix (heure de Paris), une notification discrète vous invite à prier pour les intentions des autres. Rien d'autre n'est envoyé.";
     };
     bouton.onclick = async () => {
       bouton.disabled = true;
@@ -903,14 +918,21 @@ main:has(#v-prier:not([hidden])){padding-bottom:.4rem!important}
         else {
           if ((await Notification.requestPermission()) !== "granted") { await maj(); bouton.disabled = false; return; }
           const n = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: cleBinaire(VAPID) });
-          await FB().abonner(n);
-          reg.showNotification("Rappel activé", { body: "Chaque matin, nous vous inviterons à prier pour les intentions des autres.", icon: "icon-192.png", tag: "rappel" });
+          await FB().abonner(n, heure);
+          reg.showNotification("Rappel activé", { body: "Chaque jour à " + heure + " h, nous vous inviterons à prier pour les intentions des autres.", icon: "icon-192.png", tag: "rappel" });
         }
       } catch (e) { toast("Les rappels ne sont pas disponibles ici"); }
       bouton.disabled = false; maj();
     };
-    zone.append(etat, bouton); ouvrir("Rappels de prière", [zone]); maj();
+    zone.append(etat, quand, choixH, bouton); ouvrir("Rappels de prière", [zone]); maj();
   }
+  // Espaces réservés : administrateurs ou chapelains (le code détermine l'accès). On y entre depuis le menu de l'accueil et on en sort par la croix de sortie.
+  function ouvrirEspace(role) {
+    if (S.admin && S.role !== role) FB().logout();
+    S.espace = role; entrer("ecrire"); show("benevoles");
+  }
+  function quitterEspace() { if (S.admin) FB().logout(); S.espace = null; accueil(); }
+  $("benSortir").onclick = quitterEspace;
   const homePop = $("homePop");
   const fermerMenu = () => { homePop.hidden = true; $("homeMenu").setAttribute("aria-expanded", "false"); };
   $("homeMenu").onclick = (e) => { e.stopPropagation(); const o = homePop.hidden; homePop.hidden = !o; $("homeMenu").setAttribute("aria-expanded", String(o)); };
@@ -919,12 +941,13 @@ main:has(#v-prier:not([hidden])){padding-bottom:.4rem!important}
     const b = e.target.closest("button[data-m]"); if (!b) return; fermerMenu();
     if (b.dataset.m === "apropos" || b.dataset.m === "confid") infos(b.dataset.m);
     else if (b.dataset.m === "rappels") rappels();
-    else { entrer("ecrire"); show("benevoles"); }
+    else { ouvrirEspace(b.dataset.m); }
   });
 
   // ---------- Saints de l'Ordre : une carte spéciale par jour ----------
   const SAINTS = [
     ["01-03", "Bienheureux García Martínez", "Bienheureux García, frère hospitalier de l'Ordre, veillez sur ceux qui servent les malades dans le silence. Priez pour nos bénévoles et pour tous ceux qui se donnent sans compter."],
+    ["02-20", "Dédicace de l'église conventuelle de l'Ordre", "Seigneur, tu as voulu que ton peuple soit rassemblé dans la maison de prière. Bénis l'Ordre de Malte, ses églises et tous ceux qui s'y retrouvent pour te prier et servir les malades."],
     ["03-22", "Bienheureux Clemens August von Galen", "Bienheureux Clemens August, évêque courageux face à l'injustice, donnez-nous la force de défendre la dignité de chaque personne. Priez pour ceux qu'on réduit au silence."],
     ["05-18", "Bienheureux Gérard Mecatti de Villamagna", "Bienheureux Gérard, pèlerin et serviteur des malades, accompagnez ceux qui marchent vers Lourdes et ceux qui ne peuvent plus marcher."],
     ["05-23", "Bienheureux Vilmos Apor", "Bienheureux Vilmos, pasteur qui a protégé les plus faibles au péril de sa vie, priez pour les personnes menacées et pour ceux qui les défendent."],
@@ -939,18 +962,22 @@ main:has(#v-prier:not([hidden])){padding-bottom:.4rem!important}
     ["07-17", "Saint Camille de Lellis", "Saint Camille, père des infirmiers et des malades, bénissez les soignants, les aidants et tous les malades de notre pèlerinage."],
     ["08-29", "Passion de saint Jean-Baptiste", "Saint Jean-Baptiste, témoin de la vérité jusqu'au martyre, priez pour ceux qui souffrent pour la justice et pour la paix."],
     ["08-30", "Bienheureux Alfred Ildefonse Schuster", "Bienheureux Alfred, pasteur humble et priant, priez pour nos prêtres, nos aumôniers et nos chapelains."],
+    ["09-08", "Notre-Dame de Philerme", "Notre-Dame de Philerme, protectrice de l'Ordre de Malte, veillez sur tous ses membres, sur les malades et sur les pèlerins en chemin."],
     ["09-23", "Saints Zacharie et Élisabeth", "Saints Zacharie et Élisabeth, parents de Jean-Baptiste, priez pour les familles, pour les couples qui attendent un enfant et pour ceux qui espèrent encore."],
     ["09-24", "Saint Pio de Pietrelcina", "Saint Padre Pio, vous qui avez porté la souffrance avec amour, priez pour tous ceux qui souffrent dans leur corps ou dans leur cœur."],
     ["10-05", "Bienheureux Pierre Pattarini d'Imola", "Bienheureux Pierre, serviteur des pauvres, priez pour ceux qui manquent de tout et pour ceux qui les aident."],
     ["10-08", "Saint Hugues", "Saint Hugues, serviteur de l'Ordre, priez pour les membres de l'Ordre de Malte afin qu'ils demeurent fidèles à leur vocation de service."],
     ["10-13", "Bienheureux Gérard, fondateur de l'Ordre", "Bienheureux Gérard, fondateur de notre Ordre, vous qui avez accueilli les pèlerins et les malades à Jérusalem, priez pour tous les membres de l'Hospitalité."],
     ["10-21", "Bienheureux Charles d'Autriche", "Bienheureux Charles, artisan de paix et père de famille, priez pour les gouvernants, pour la paix dans le monde et pour nos familles."],
+    ["11-19", "Tous les saints de l'Ordre de Malte", "Saints et bienheureux de l'Ordre de Malte, vous qui avez servi le Christ dans les pauvres et les malades, intercédez pour nous et pour tous ceux que nous servons."],
+    ["11-20", "Tous les défunts de l'Ordre", "Seigneur, accorde le repos éternel aux membres, bénévoles et amis de l'Ordre de Malte qui nous ont quittés. Que ta lumière brille sur eux pour toujours."],
+    ["12-02", "Notre-Dame de Liesse", "Notre-Dame de Liesse, cause de notre joie, consolez ceux qui pleurent et donnez la joie du Seigneur aux malades, aux isolés et à ceux qui les entourent."],
   ];
   const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
   function saintDuJour() {
     const d = new Date(), p = (n) => String(n).padStart(2, "0"), cle = p(d.getMonth() + 1) + "-" + p(d.getDate());
-    let k = SAINTS.findIndex((x) => x[0] === cle), fete = k >= 0;
-    if (!fete) k = Math.round((Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) - Date.UTC(d.getFullYear(), 0, 0)) / 864e5) % SAINTS.length;
+    const k = SAINTS.findIndex((x) => x[0] === cle), fete = true;
+    if (k < 0) return null; // pas de fête d'un saint de l'Ordre aujourd'hui : pas de carte spéciale
     const x = SAINTS[k], [m, j] = x[0].split("-").map(Number);
     return { id: "saint-" + d.getFullYear() + "-" + cle, saint: true, nom: x[1], texte: x[2], fete, quand: fete ? "Fête aujourd'hui" : "Fête le " + (j === 1 ? "1er" : j) + " " + MOIS[m - 1], prieres: 0 };
   }
@@ -975,7 +1002,7 @@ main:has(#v-prier:not([hidden])){padding-bottom:.4rem!important}
     // Répartition homogène : les moins priées passent en premier, à égalité les plus récentes.
     const q = visibles().filter((i) => !i.lourdes).sort((a, b) => b.creeLe - a.creeLe || String(a.id).localeCompare(String(b.id)))
       .slice(0, MAX_AFFICHEES).sort((a, b) => (a.prieres || 0) - (b.prieres || 0) || b.creeLe - a.creeLe || String(a.id).localeCompare(String(b.id)));
-    q.unshift(saintDuJour());
+    const sj = saintDuJour(); if (sj) q.unshift(sj);
     const auj = jourPrie(); // les intentions déjà priées aujourd'hui passent en fin de liste : on peut toujours recommencer un parcours
     return q.filter((i) => !auj.has(i.id)).concat(q.filter((i) => auj.has(i.id)));
   }
@@ -1004,7 +1031,10 @@ main:has(#v-prier:not([hidden])){padding-bottom:.4rem!important}
   function renderCarte(entree) {
     const deck = $("deck"); deck.innerHTML = "";
     const cur = P.liste[P.idx], nxt = P.liste[P.idx + 1];
-    if (nxt) deck.append(carte(nxt, 1));
+    // Pile de cartes : une carte dépasse à gauche et une à droite, pour suggérer qu'on peut glisser des deux côtés.
+    const nxt2 = P.liste[P.idx + 2];
+    deck.append(nxt2 ? carte(nxt2, 2) : el("article", "card l2"));
+    deck.append(nxt ? carte(nxt, 1) : el("article", "card l1"));
     const c = carte(cur, 0); deck.append(c); if (entree) c.classList.add("entre" + (entree > 0 ? "D" : "G"));
     const fait = P.faits.has(cur.id); const b = $("prieBtn"); b.disabled = fait; b.querySelector("span.t").textContent = fait ? "Intention déjà confiée au Seigneur" : "J'ai prié pour cette intention";
     $("posTxt").textContent = "Intention " + (P.idx + 1) + " sur " + P.liste.length;
@@ -1222,14 +1252,18 @@ main:has(#v-prier:not([hidden])){padding-bottom:.4rem!important}
 
   // ---------- Espace bénévoles ----------
   const estAumonier = () => S.role === "aumonier";
+  const espaceCourant = () => (S.admin ? S.role : S.espace) || "admin";
   const lourdesListe = () => visibles().filter((i) => i.lourdes && i.validee && !i.deposeLe).sort((a, b) => a.creeLe - b.creeLe);
   const lourdesWord = () => lourdesListe().filter((i) => !i.envoyeLe);
   function renderBenevoles() {
     $("benLogin").hidden = S.admin; document.querySelectorAll(".ben-only").forEach((e) => { e.hidden = !S.admin; });
+    const chap = espaceCourant() === "aumonier";
+    $("h-ben").textContent = chap ? "Espace chapelains" : "Espace administrateurs";
+    $("benLead").textContent = (chap ? "Réservé aux chapelains." : "Réservé aux administrateurs de l'Hospitalité.") + " Entrez le code qui vous a été remis.";
+    $("benMsg").textContent = "";
     if (!S.admin) return;
     document.querySelectorAll(".grotte-only").forEach((e) => { e.hidden = !estAumonier(); });
-    $("h-ben").textContent = estAumonier() ? "Espace chapelains" : "Espace administrateurs";
-    $("modLead").textContent = estAumonier() ? "Validez chaque intention de la Grotte avant qu'elle ne soit imprimée ou déposée. Les intentions signalées par les utilisateurs apparaissent aussi ici." : "Les intentions ci-dessous ont été signalées par les utilisateurs.";
+    $("modLead").textContent = estAumonier() ? "Validez chaque intention avant qu'elle ne soit imprimée ou déposée." : "Les intentions ci-dessous ont été signalées par les utilisateurs.";
     chargerStats();
     if (!estAumonier()) { renderMod(); return; }
     const L = lourdesListe(); $("lCount").textContent = L.length;
@@ -1350,7 +1384,7 @@ main:has(#v-prier:not([hidden])){padding-bottom:.4rem!important}
   function renderMod() {
     const list = $("mList"); list.innerHTML = "";
     // Administrateur : uniquement les intentions signalées. Chapelain : aussi toutes celles de la Grotte pas encore validées.
-    const all = S.items.filter((i) => !i.masque && ((i.signalements || 0) > 0 || (estAumonier() && i.lourdes && !i.validee))).slice().sort((a, b) => (b.signalements || 0) - (a.signalements || 0) || b.creeLe - a.creeLe);
+    const all = S.items.filter((i) => !i.masque && ((i.signalements || 0) > 0 || (estAumonier() && i.lourdes && !i.validee))).filter((i) => !estAumonier() || i.lourdes).slice().sort((a, b) => (b.signalements || 0) - (a.signalements || 0) || b.creeLe - a.creeLe);
     if (!all.length) list.append(el("p", "lead", estAumonier() ? "Rien à valider pour l'instant." : "Aucune intention signalée pour l'instant."));
     all.forEach((i) => {
       const s = i.signalements || 0; const r = el("div", "item");
@@ -1366,26 +1400,26 @@ main:has(#v-prier:not([hidden])){padding-bottom:.4rem!important}
       list.append(r);
     });
   }
-  // Tableau de bord : cinq barres, échelle commune = la plus grande valeur.
-  const BARRES_TOUTES = [["confiees", "Intentions confiées"], ["prieres", "Intentions priées (prières dites)"], ["confiants", "Confiants (appareils)"], ["grotte", "Intentions confiées à la Grotte"], ["deposees", "Intentions déposées à la Grotte"]];
-  const barres = () => estAumonier() ? BARRES_TOUTES.slice(3) : BARRES_TOUTES; // le chapelain ne voit que les deux barres de la Grotte
+  // Tableau de bord : barres proportionnelles à la plus grande valeur. Participants = intentions confiées + prières.
+  const BARRES_TOUTES = [["confiees", "Intentions confiées"], ["prieres", "Intentions priées"], ["participants", "Participants"], ["confiants", "Confiants (appareils)"], ["grotte", "Intentions confiées à la Grotte"], ["deposees", "Intentions déposées à la Grotte"]];
+  const barres = () => estAumonier() ? BARRES_TOUTES.slice(4) : BARRES_TOUTES.slice(0, 4); // le chapelain ne voit que les deux barres de la Grotte
   let statsEnCours = false;
   async function chargerStats() {
     if (statsEnCours || !FB().stats) return; statsEnCours = true;
-    try { S.stats = await FB().stats(); } catch (e) { S.stats = null; }
+    try { S.stats = await FB().stats(); if (S.stats && S.stats.participants == null) S.stats.participants = (Number(S.stats.confiees) || 0) + (Number(S.stats.prieres) || 0); } catch (e) { S.stats = null; }
     statsEnCours = false; renderDash();
   }
   function renderDash() {
     const d = $("dash"); if (!d) return;
     if (!S.stats) { d.textContent = "Chargement…"; d.dataset.pret = ""; return; }
     const max = Math.max(1, ...barres().map(([k]) => Number(S.stats[k]) || 0));
-    if (d.dataset.pret !== "1") { d.innerHTML = ""; barres().forEach(([k, t]) => { const r = el("div", "row"); r.innerHTML = '<div class="lab"></div><div class="track"><div class="bar"><i></i></div><span class="val"></span></div>'; r.dataset.k = k; r.querySelector(".lab").textContent = t; d.append(r); }); d.append(el("small", "", "Échelle commune : la barre pleine correspond à la plus grande valeur.")); d.dataset.pret = "1"; }
+    if (d.dataset.pret !== "1") { d.innerHTML = ""; barres().forEach(([k, t]) => { const r = el("div", "row"); r.innerHTML = '<div class="lab"></div><div class="track"><div class="bar"><i></i></div><span class="val"></span></div>'; r.dataset.k = k; r.querySelector(".lab").textContent = t; d.append(r); }); d.dataset.pret = "1"; }
     d.querySelectorAll(".row").forEach((r) => { const v = Number(S.stats[r.dataset.k]) || 0; r.querySelector(".val").textContent = v; requestAnimationFrame(() => { r.querySelector("i").style.width = (v / max * 100) + "%"; }); });
   }
   $("loginBtn").onclick = async () => {
     const code = $("codeInput").value.trim(); if (!code) { $("benMsg").textContent = "Entrez le code d'accès."; return; }
     $("loginBtn").disabled = true; $("benMsg").textContent = "";
-    try { await FB().login(code); $("codeInput").value = ""; } catch (e) { $("benMsg").textContent = e && e.status >= 400 && e.status < 500 ? "Code incorrect." : "Connexion impossible. Réessayez."; }
+    try { await FB().login(code, espaceCourant()); $("codeInput").value = ""; } catch (e) { $("benMsg").textContent = e && e.status >= 400 && e.status < 500 ? "Code incorrect." : "Connexion impossible. Réessayez."; }
     $("loginBtn").disabled = false;
   };
   $("codeInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("loginBtn").click(); });

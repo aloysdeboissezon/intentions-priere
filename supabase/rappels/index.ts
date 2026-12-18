@@ -1,5 +1,6 @@
 // Envoi du rappel quotidien de prière (notification push web, sans texte : le texte est écrit par sw.js).
-// Appelée chaque matin par pg_cron (voir rappels.sql) avec un jeton secret. Aucun service payant, aucune carte bancaire.
+// Appelée chaque heure par pg_cron (voir rappels.sql) : n'écrit qu'aux abonnés dont l'heure choisie (7 h, 13 h ou 20 h, heure de Paris) est l'heure actuelle.
+// Protégée par un jeton secret. Aucun service payant, aucune carte bancaire.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const SUJET = "https://aloysdeboissezon.github.io/intentions-priere/"; // identifiant de l'expéditeur (VAPID), sans donnée personnelle
@@ -17,7 +18,9 @@ Deno.serve(async (req) => {
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   const { data: cfg } = await db.from("config_push").select("*").single();
   if (!cfg || req.headers.get("x-jeton") !== cfg.jeton) return new Response("non autorisé", { status: 401 });
-  const { data: abos } = await db.from("abonnements_rappel").select("endpoint");
+  const heure = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Paris", hour: "2-digit", hour12: false }).format(new Date())) % 24;
+  if (![7, 13, 20].includes(heure)) return Response.json({ heure, envoyes: 0 });
+  const { data: abos } = await db.from("abonnements_rappel").select("endpoint").eq("heure", heure);
   let envoyes = 0, retires = 0, erreurs = 0;
   for (const a of abos || []) {
     try {
